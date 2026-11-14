@@ -341,6 +341,8 @@ export default {
       paint()
     }
 
+    // Fix for Issue #2: a waiting entry is the weakest claim on a session. The gateway settles
+    // prompts before message.complete, so a turn that ends leaves no request outstanding.
     const note = (sessionId, state, type, toolId) => {
       if (!sessionId) {
         return
@@ -351,7 +353,7 @@ export default {
         }
         return
       }
-      if ((pending.get(sessionId)?.state || 0) >= state) {
+      if (pending.get(sessionId)?.state === FAILED && state !== FAILED) {
         return
       }
       pending.set(sessionId, { state, type, toolId })
@@ -433,6 +435,6 @@ export default {
       })
     }
 
-    console.error('[taskbar-badge] register ok', { version: 20, settingsPage: typeof ctx.registerSettingsPage === 'function' })
+    console.error('[taskbar-badge] register ok', { version: 21, settingsPage: typeof ctx.registerSettingsPage === 'function' })
   }
 }
