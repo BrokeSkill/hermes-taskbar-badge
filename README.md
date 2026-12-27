@@ -48,3 +48,23 @@ A prompt raised by a session you are not looking at may not light up. Opening th
 ## License
 
 MIT.
+
+## Notifications from other Desktop plugins
+
+A plugin in the same window can contribute to the badge without sending gateway events or accessing the OS overlay. Publish a complete snapshot when your plugin loads and whenever its counts change. Use a stable, unique plugin ID, not a session ID. For example, inside `register(ctx)`:
+
+```js
+const publish = (done, waiting, failed) => {
+  window.dispatchEvent(new CustomEvent('taskbar-badge:update:v1', {
+    detail: { source: 'example-plugin', done, waiting, failed }
+  }))
+}
+const refresh = () => publish(2, 1, 0) // replace with your current counts
+ctx.addEventListener(window, 'taskbar-badge:query:v1', refresh)
+ctx.onDispose(() => publish(0, 0, 0))
+refresh()
+```
+
+The query is sent when Taskbar Badge loads, so either plugin can load first. Each update replaces that source's prior counts. Send zeros to clear your contribution. Publishers handle their own read state and profile changes. The highest active priority wins (failed > waiting > done); counts at that priority add up across plugins and native sessions. Native events take precedence for color overrides on ties.
+
+Use three integers from 0 to 100000. Source IDs must start with an ASCII letter or digit and contain only letters, digits, dots, underscores or hyphens (128 characters maximum). Up to 256 active sources are retained per window. The source is a display key, not authenticated identity. Do not send sensitive data.

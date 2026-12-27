@@ -293,10 +293,10 @@ export default {
     const focused = () => host.state?.focusedSessionId?.get?.() || null
 
     // External snapshots are display-only, never gateway events or session IDs.
-    let freehand = [0, 0, 0]
+    const external = new Map()
     const paint = () => {
       const legacy = $settings.get().greyOnly
-      if (!pending.size && !freehand.some(Boolean)) {
+      if (!pending.size && !external.size) {
         $pending.set({ count: 0, state: 0, color: '' })
         if (clearBadge && (legacy || !bridgeUp)) {
           Promise.resolve(clearBadge()).catch(() => {})
@@ -318,17 +318,14 @@ export default {
           count++
         }
       }
-      for (let priority = FAILED; priority >= DONE; priority--) {
-        const n = freehand[priority - 1]
-        if (!n) continue
-        if (priority > state) {
-          state = priority
-          type = ['', 'message.complete', 'approval.request', 'error'][priority]
-          count = n
-        } else if (priority === state) {
-          count += n
+      for (const entry of external.values()) {
+        if (entry.state > state) {
+          state = entry.state
+          type = ['', 'message.complete', 'approval.request', 'error'][state]
+          count = entry.count
+        } else if (entry.state === state) {
+          count += entry.count
         }
-        break
       }
       const color = colorFor(type, state)
       $pending.set({ count, state, color })
@@ -389,15 +386,24 @@ export default {
       }
     }
 
-    ctx.addEventListener(window, 'freehand:badge:v1', ({ detail }) => {
-      if (!Array.isArray(detail) || detail.length !== 3) return
-      const counts = [detail[0], detail[1], detail[2]]
-      if (!counts.every(n => Number.isSafeInteger(n) && n >= 0 && n <= 100000)) return
-      if (counts.every((n, i) => n === freehand[i])) return
-      freehand = counts
+    // Each plugin owns one snapshot. A zero snapshot withdraws only that source.
+    ctx.addEventListener(window, 'taskbar-badge:update:v1', ({ detail }) => {
+      const { source, done, waiting, failed } = detail ?? {}
+      if (typeof source !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(source)) return
+      if (![done, waiting, failed].every(n => Number.isSafeInteger(n) && n >= 0 && n <= 100000)) return
+      const count = failed || waiting || done
+      if (!count) {
+        if (external.delete(source)) paint()
+        return
+      }
+      const state = failed ? FAILED : waiting ? NEEDS_INPUT : DONE
+      const old = external.get(source)
+      if (!old && external.size >= 256) return
+      if (old?.state === state && old.count === count) return
+      external.set(source, { state, count })
       paint()
     })
-    window.dispatchEvent(new CustomEvent('freehand:badge:query:v1'))
+    window.dispatchEvent(new CustomEvent('taskbar-badge:query:v1'))
 
     ctx.onEvent('*', event => {
       const eventType = event?.type
