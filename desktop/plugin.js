@@ -292,9 +292,11 @@ export default {
     const pending = new Map()
     const focused = () => host.state?.focusedSessionId?.get?.() || null
 
+    // External snapshots are display-only, never gateway events or session IDs.
+    let freehand = [0, 0, 0]
     const paint = () => {
       const legacy = $settings.get().greyOnly
-      if (!pending.size) {
+      if (!pending.size && !freehand.some(Boolean)) {
         $pending.set({ count: 0, state: 0, color: '' })
         if (clearBadge && (legacy || !bridgeUp)) {
           Promise.resolve(clearBadge()).catch(() => {})
@@ -315,6 +317,18 @@ export default {
         } else if (entry.state === state) {
           count++
         }
+      }
+      for (let priority = FAILED; priority >= DONE; priority--) {
+        const n = freehand[priority - 1]
+        if (!n) continue
+        if (priority > state) {
+          state = priority
+          type = ['', 'message.complete', 'approval.request', 'error'][priority]
+          count = n
+        } else if (priority === state) {
+          count += n
+        }
+        break
       }
       const color = colorFor(type, state)
       $pending.set({ count, state, color })
@@ -374,6 +388,16 @@ export default {
         paint()
       }
     }
+
+    ctx.addEventListener(window, 'freehand:badge:v1', ({ detail }) => {
+      if (!Array.isArray(detail) || detail.length !== 3) return
+      const counts = [detail[0], detail[1], detail[2]]
+      if (!counts.every(n => Number.isSafeInteger(n) && n >= 0 && n <= 100000)) return
+      if (counts.every((n, i) => n === freehand[i])) return
+      freehand = counts
+      paint()
+    })
+    window.dispatchEvent(new CustomEvent('freehand:badge:query:v1'))
 
     ctx.onEvent('*', event => {
       const eventType = event?.type
