@@ -292,9 +292,11 @@ export default {
     const pending = new Map()
     const focused = () => host.state?.focusedSessionId?.get?.() || null
 
+    // External snapshots are display-only, never gateway events or session IDs.
+    const external = new Map()
     const paint = () => {
       const legacy = $settings.get().greyOnly
-      if (!pending.size) {
+      if (!pending.size && !external.size) {
         $pending.set({ count: 0, state: 0, color: '' })
         if (clearBadge && (legacy || !bridgeUp)) {
           Promise.resolve(clearBadge()).catch(() => {})
@@ -314,6 +316,15 @@ export default {
           count = 1
         } else if (entry.state === state) {
           count++
+        }
+      }
+      for (const entry of external.values()) {
+        if (entry.state > state) {
+          state = entry.state
+          type = ['', 'message.complete', 'approval.request', 'error'][state]
+          count = entry.count
+        } else if (entry.state === state) {
+          count += entry.count
         }
       }
       const color = colorFor(type, state)
@@ -374,6 +385,25 @@ export default {
         paint()
       }
     }
+
+    // Each plugin owns one snapshot. A zero snapshot withdraws only that source.
+    ctx.addEventListener(window, 'taskbar-badge:update:v1', ({ detail }) => {
+      const { source, done, waiting, failed } = detail ?? {}
+      if (typeof source !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(source)) return
+      if (![done, waiting, failed].every(n => Number.isSafeInteger(n) && n >= 0 && n <= 100000)) return
+      const count = failed || waiting || done
+      if (!count) {
+        if (external.delete(source)) paint()
+        return
+      }
+      const state = failed ? FAILED : waiting ? NEEDS_INPUT : DONE
+      const old = external.get(source)
+      if (!old && external.size >= 256) return
+      if (old?.state === state && old.count === count) return
+      external.set(source, { state, count })
+      paint()
+    })
+    window.dispatchEvent(new CustomEvent('taskbar-badge:query:v1'))
 
     ctx.onEvent('*', event => {
       const eventType = event?.type
